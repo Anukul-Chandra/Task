@@ -1,5 +1,9 @@
 import logging
-from typing import Any, Dict, List
+import os
+import platform
+import shutil
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -9,6 +13,69 @@ import pytesseract
 from app.services.file_router import CorruptFileException
 
 logger = logging.getLogger(__name__)
+
+_TESSERACT_MISSING_MSG = (
+    "Tesseract executable not found in system PATH or standard install paths "
+    "(including AppData/Local and Program Files). Please set TESSERACT_PATH in "
+    "your environment or install Tesseract OCR."
+)
+
+
+def get_tesseract_binary_path() -> Optional[str]:
+    """Discover the Tesseract OCR executable across PATH and standard Windows locations."""
+    configured_cmd = pytesseract.pytesseract.tesseract_cmd
+    if configured_cmd:
+        resolved_configured = shutil.which(configured_cmd)
+        if resolved_configured:
+            return resolved_configured
+        configured_path = Path(configured_cmd)
+        if configured_path.exists() and configured_path.is_file():
+            return str(configured_path)
+
+    which_path = shutil.which("tesseract")
+    if which_path:
+        return which_path
+
+    if platform.system() == "Windows":
+        candidates: List[Path] = []
+        env_path = os.getenv("TESSERACT_PATH")
+        if env_path:
+            candidates.append(Path(env_path))
+
+        candidates.extend(
+            [
+                Path.home()
+                / "AppData"
+                / "Local"
+                / "Programs"
+                / "Tesseract-OCR"
+                / "tesseract.exe",
+                Path(os.environ.get("ProgramFiles", "C:\\Program Files"))
+                / "Tesseract-OCR"
+                / "tesseract.exe",
+                Path(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)"))
+                / "Tesseract-OCR"
+                / "tesseract.exe",
+            ]
+        )
+
+        for candidate in candidates:
+            if candidate.exists() and candidate.is_file():
+                return str(candidate)
+
+    return None
+
+
+def _ensure_tesseract_configured() -> str:
+    """Resolve and configure pytesseract's tesseract_cmd, raising RuntimeError if absent."""
+    path = get_tesseract_binary_path()
+    if not path:
+        logger.error(_TESSERACT_MISSING_MSG)
+        raise RuntimeError(_TESSERACT_MISSING_MSG)
+
+    pytesseract.pytesseract.tesseract_cmd = path
+    logger.info(f"Tesseract OCR configured at: {path}")
+    return path
 
 
 def preprocess_image_for_ocr(image: np.ndarray) -> np.ndarray:
@@ -32,12 +99,18 @@ def preprocess_image_for_ocr(image: np.ndarray) -> np.ndarray:
 
 def ocr_image(file_path: str) -> Dict[str, Any]:
     """Run OpenCV preprocessing and pytesseract OCR on a single image file."""
+    _ensure_tesseract_configured()
+
     image = cv2.imread(file_path)
     if image is None:
         raise CorruptFileException(f"Unable to read image for OCR: {file_path}")
 
     processed = preprocess_image_for_ocr(image)
-    text = pytesseract.image_to_string(processed).strip()
+    try:
+        text = pytesseract.image_to_string(processed).strip()
+    except pytesseract.TesseractNotFoundError as exc:
+        logger.error("Tesseract binary not found during image OCR: %s", exc)
+        raise RuntimeError(_TESSERACT_MISSING_MSG) from exc
 
     return {
         "total_pages": 1,
@@ -48,6 +121,8 @@ def ocr_image(file_path: str) -> Dict[str, Any]:
 
 def ocr_scanned_pdf(file_path: str, dpi: int = 300) -> Dict[str, Any]:
     """Render scanned PDF pages to images, preprocess with OpenCV, and run pytesseract OCR."""
+    _ensure_tesseract_configured()
+
     pages_data: List[Dict[str, Any]] = []
     full_text_parts: List[str] = []
 
@@ -62,6 +137,9 @@ def ocr_scanned_pdf(file_path: str, dpi: int = 300) -> Dict[str, Any]:
 
                 full_text_parts.append(text)
                 pages_data.append({"page_number": idx, "text": text})
+    except pytesseract.TesseractNotFoundError as exc:
+        logger.error("Tesseract binary not found during PDF OCR: %s", exc)
+        raise RuntimeError(_TESSERACT_MISSING_MSG) from exc
     except Exception as exc:
         logger.error("OCR failed for scanned PDF '%s': %s", file_path, exc)
         raise CorruptFileException(f"Failed to OCR scanned PDF: {exc}") from exc
