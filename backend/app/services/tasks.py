@@ -14,6 +14,7 @@ from app.services.ai_extractor import extract_invoice_data
 from app.services.parsers.ocr_parser import ocr_image, ocr_scanned_pdf
 from app.services.parsers.pdf_parser import parse_digital_pdf
 from app.services.parsers.spreadsheet_parser import parse_spreadsheet
+from app.services.validator import validate_invoice
 
 logger = logging.getLogger(__name__)
 
@@ -143,11 +144,28 @@ def process_document_task(document_id: str) -> Dict[str, Any]:
             }
         )
 
+        validation_result = validate_invoice(extraction, db, document_id)
+        db["validation_logs"].delete_many({"document_id": doc_oid})
+        db["validation_logs"].insert_one(
+            {
+                "document_id": doc_oid,
+                **validation_result,
+                "passed": validation_result["is_valid"],
+                "validated_at": now,
+            }
+        )
+
+        final_status = (
+            DocumentStatus.REQUIRES_REVIEW.value
+            if validation_result["requires_review"]
+            else DocumentStatus.COMPLETED.value
+        )
+
         db["documents"].update_one(
             {"_id": doc_oid},
             {
                 "$set": {
-                    "status": DocumentStatus.COMPLETED.value,
+                    "status": final_status,
                     "total_chunks": len(chunks_text),
                     "updated_at": now,
                 }
@@ -155,19 +173,21 @@ def process_document_task(document_id: str) -> Dict[str, Any]:
         )
         _publish_status(
             document_id,
-            DocumentStatus.COMPLETED.value,
-            f"Extracted {len(chunks_text)} chunks",
+            final_status,
+            f"Extracted {len(chunks_text)} chunks; validation passed={validation_result['is_valid']}",
         )
         logger.info(
-            "Completed document '%s' with %d chunks.",
+            "Finished document '%s' with status=%s and %d chunks.",
             document_id,
+            final_status,
             len(chunks_text),
         )
 
         return {
             "document_id": document_id,
-            "status": DocumentStatus.COMPLETED.value,
+            "status": final_status,
             "total_chunks": len(chunks_text),
+            "validation": validation_result,
         }
 
     except Exception as exc:

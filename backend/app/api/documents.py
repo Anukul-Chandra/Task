@@ -222,3 +222,92 @@ async def get_document_extraction(id: str) -> Dict[str, Any]:
         "is_manually_corrected": extraction.get("is_manually_corrected", False),
         "extracted_at": extraction.get("extracted_at"),
     }
+
+
+@router.get("/{id}/validation")
+async def get_document_validation(id: str) -> Dict[str, Any]:
+    """Return the deterministic validation report for a document."""
+    doc_oid = _parse_object_id(id)
+    db = get_database()
+
+    document = await db["documents"].find_one({"_id": doc_oid}, {"_id": 1})
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document '{id}' not found.",
+        )
+
+    validation = await db["validation_logs"].find_one({"document_id": doc_oid})
+    if validation is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Validation report for document '{id}' not found.",
+        )
+
+    return {
+        "id": str(validation["_id"]),
+        "document_id": str(validation["document_id"]),
+        "is_valid": validation["is_valid"],
+        "requires_review": validation["requires_review"],
+        "passed": validation.get("passed", validation["is_valid"]),
+        "errors": validation.get("errors", []),
+        "warnings": validation.get("warnings", []),
+        "checks_performed": validation.get("checks_performed", {}),
+        "validated_at": validation.get("validated_at"),
+    }
+
+
+@router.get("/{id}/result")
+async def get_document_result(id: str) -> Dict[str, Any]:
+    """Return unified document metadata, extraction details, and validation report."""
+    doc_oid = _parse_object_id(id)
+    db = get_database()
+
+    document = await db["documents"].find_one({"_id": doc_oid})
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document '{id}' not found.",
+        )
+
+    extraction = await db["extractions"].find_one({"document_id": doc_oid})
+    validation = await db["validation_logs"].find_one({"document_id": doc_oid})
+
+    return {
+        "document": {
+            "id": str(document["_id"]),
+            "filename": document["filename"],
+            "file_type": document["file_type"],
+            "status": document["status"],
+            "error_message": document.get("error_message"),
+            "total_chunks": document.get("total_chunks"),
+            "created_at": document.get("created_at"),
+            "updated_at": document.get("updated_at"),
+        },
+        "extraction": (
+            {
+                "id": str(extraction["_id"]),
+                "document_id": str(extraction["document_id"]),
+                "invoice_data": extraction["invoice_data"],
+                "is_manually_corrected": extraction.get("is_manually_corrected", False),
+                "extracted_at": extraction.get("extracted_at"),
+            }
+            if extraction is not None
+            else None
+        ),
+        "validation": (
+            {
+                "id": str(validation["_id"]),
+                "document_id": str(validation["document_id"]),
+                "is_valid": validation["is_valid"],
+                "requires_review": validation["requires_review"],
+                "passed": validation.get("passed", validation["is_valid"]),
+                "errors": validation.get("errors", []),
+                "warnings": validation.get("warnings", []),
+                "checks_performed": validation.get("checks_performed", {}),
+                "validated_at": validation.get("validated_at"),
+            }
+            if validation is not None
+            else None
+        ),
+    }
