@@ -102,3 +102,17 @@ class InvoiceExtraction(BaseModel):
             "present in the document. Never guess or hallucinate."
         ),
     )
+
+
+class InvoiceCorrectionRequest(BaseModel):
+    """Partial or full manual correction payload for an extracted invoice."""
+
+    invoice_number: Optional[str] = None
+    invoice_date: Optional[str] = None
+    supplier_name: Optional[str] = None
+    customer_name: Optional[str] = None
+    subtotal: Optional[float] = None
+    tax: Optional[float] = None
+    total: Optional[float] = None
+    currency: Optional[str] = None
+    line_items: Optional[List[LineItem]] = None

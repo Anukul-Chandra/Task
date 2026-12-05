@@ -8,15 +8,20 @@ from typing import Any, Dict, List
 from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from pydantic import ValidationError
+from pymongo import MongoClient
 
+from app.core.config import settings
 from app.core.database import get_database
 from app.models.document import (
     DocumentStatus,
     DocumentType,
     DocumentUploadResponse,
 )
+from app.models.extraction import InvoiceCorrectionRequest, InvoiceExtraction
 from app.services.file_router import CorruptFileException, detect_file_type
 from app.services.tasks import process_document_task
+from app.services.validator import validate_invoice
 
 logger = logging.getLogger(__name__)
 
@@ -310,4 +315,155 @@ async def get_document_result(id: str) -> Dict[str, Any]:
             if validation is not None
             else None
         ),
+    }
+
+
+def _run_sync_validation(
+    extracted: InvoiceExtraction,
+    document_id: str,
+) -> Dict[str, Any]:
+    """Run validate_invoice inside a worker thread using a short-lived sync client."""
+    client: MongoClient = MongoClient(settings.MONGODB_URL)
+    try:
+        db_sync = client[settings.DATABASE_NAME]
+        return validate_invoice(extracted, db_sync, document_id)
+    finally:
+        client.close()
+
+
+@router.put("/{id}/correct", status_code=status.HTTP_200_OK)
+async def correct_document_extraction(
+    id: str,
+    correction: InvoiceCorrectionRequest,
+) -> Dict[str, Any]:
+    """Apply manual corrections to extracted invoice data and re-run validation."""
+    doc_oid = _parse_object_id(id)
+    db = get_database()
+
+    document = await db["documents"].find_one({"_id": doc_oid})
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document '{id}' not found.",
+        )
+
+    extraction = await db["extractions"].find_one({"document_id": doc_oid})
+    if extraction is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Extraction for document '{id}' not found.",
+        )
+
+    updates = correction.model_dump(exclude_unset=True)
+    merged_data: Dict[str, Any] = dict(extraction["invoice_data"])
+    merged_data.update(updates)
+
+    try:
+        updated_extraction = InvoiceExtraction.model_validate(merged_data)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=exc.errors(),
+        ) from exc
+
+    now = datetime.now(timezone.utc)
+    updated_payload = updated_extraction.model_dump()
+
+    await db["extractions"].update_one(
+        {"_id": extraction["_id"]},
+        {
+            "$set": {
+                "invoice_data": updated_payload,
+                "is_manually_corrected": True,
+                "updated_at": now,
+            }
+        },
+    )
+
+    validation_result = await asyncio.to_thread(
+        _run_sync_validation,
+        updated_extraction,
+        id,
+    )
+
+    await db["validation_logs"].update_one(
+        {"document_id": doc_oid},
+        {
+            "$set": {
+                "document_id": doc_oid,
+                **validation_result,
+                "passed": validation_result["is_valid"],
+                "validated_at": now,
+            }
+        },
+        upsert=True,
+    )
+
+    new_status = (
+        DocumentStatus.REQUIRES_REVIEW.value
+        if validation_result["requires_review"]
+        else DocumentStatus.COMPLETED.value
+    )
+
+    await db["documents"].update_one(
+        {"_id": doc_oid},
+        {"$set": {"status": new_status, "updated_at": now}},
+    )
+
+    logger.info(
+        "Applied manual correction to document '%s'; new status=%s.",
+        id,
+        new_status,
+    )
+
+    return {
+        "document_id": id,
+        "status": new_status,
+        "extraction": {
+            "id": str(extraction["_id"]),
+            "document_id": id,
+            "invoice_data": updated_payload,
+            "is_manually_corrected": True,
+            "updated_at": now,
+        },
+        "validation": {
+            **validation_result,
+            "passed": validation_result["is_valid"],
+            "validated_at": now,
+        },
+    }
+
+
+@router.post("/{id}/retry", status_code=status.HTTP_200_OK)
+async def retry_document_processing(id: str) -> Dict[str, Any]:
+    """Reset a failed or stalled document to PENDING and re-dispatch Celery processing."""
+    doc_oid = _parse_object_id(id)
+    db = get_database()
+
+    doc = await db["documents"].find_one({"_id": doc_oid})
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document '{id}' not found.",
+        )
+
+    now = datetime.now(timezone.utc)
+    await db["documents"].update_one(
+        {"_id": doc_oid},
+        {
+            "$set": {
+                "status": DocumentStatus.PENDING.value,
+                "updated_at": now,
+            },
+            "$unset": {"error_message": ""},
+        },
+    )
+
+    process_document_task.delay(str(doc["_id"]), doc["file_path"], doc["file_type"])
+    logger.info("Reprocessing initiated for document '%s'.", str(doc["_id"]))
+
+    return {
+        "message": "Reprocessing initiated",
+        "document_id": str(doc["_id"]),
+        "status": DocumentStatus.PENDING.value,
     }

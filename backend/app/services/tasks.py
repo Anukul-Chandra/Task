@@ -1,7 +1,7 @@
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import redis
 from bson import ObjectId
@@ -75,7 +75,11 @@ def _extract_chunks(file_path: str, file_type: str) -> List[str]:
 
 
 @celery_app.task(name="process_document_task")
-def process_document_task(document_id: str) -> Dict[str, Any]:
+def process_document_task(
+    document_id: str,
+    file_path: Optional[str] = None,
+    file_type: Optional[str] = None,
+) -> Dict[str, Any]:
     """Extract text chunks from an ingested document and persist results to MongoDB."""
     client: MongoClient = MongoClient(settings.MONGODB_URL)
     db = client[settings.DATABASE_NAME]
@@ -112,11 +116,16 @@ def process_document_task(document_id: str) -> Dict[str, Any]:
         )
         _publish_status(document_id, DocumentStatus.PROCESSING.value, "Extraction started")
 
-        file_path: str = document["file_path"]
-        file_type: str = document["file_type"]
-        logger.info("Processing document '%s' (%s) at '%s'.", document_id, file_type, file_path)
+        resolved_file_path: str = file_path or document["file_path"]
+        resolved_file_type: str = file_type or document["file_type"]
+        logger.info(
+            "Processing document '%s' (%s) at '%s'.",
+            document_id,
+            resolved_file_type,
+            resolved_file_path,
+        )
 
-        chunks_text = _extract_chunks(file_path, file_type)
+        chunks_text = _extract_chunks(resolved_file_path, resolved_file_type)
 
         db["document_chunks"].delete_many({"document_id": doc_oid})
         if chunks_text:
