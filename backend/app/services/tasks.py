@@ -11,6 +11,7 @@ from app.core.celery_app import celery_app
 from app.core.config import settings
 from app.models.document import DocumentStatus, DocumentType
 from app.services.ai_extractor import extract_invoice_data
+from app.services.embedding_service import generate_embedding
 from app.services.parsers.ocr_parser import ocr_image, ocr_scanned_pdf
 from app.services.parsers.pdf_parser import parse_digital_pdf
 from app.services.parsers.spreadsheet_parser import parse_spreadsheet
@@ -134,6 +135,7 @@ def process_document_task(
                     "document_id": doc_oid,
                     "chunk_index": idx,
                     "text": text,
+                    "embedding": generate_embedding(text),
                 }
                 for idx, text in enumerate(chunks_text)
             ]

@@ -3,6 +3,7 @@ from typing import Optional
 
 from fastapi import FastAPI
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+from pymongo import ASCENDING, DESCENDING, TEXT
 
 from app.core.config import settings
 
@@ -24,7 +25,25 @@ async def connect_to_mongo(app: Optional[FastAPI] = None) -> AsyncIOMotorClient:
 
     await client.admin.command("ping")
     logger.info("Connected to MongoDB database '%s'.", settings.DATABASE_NAME)
+    await ensure_indexes(client[settings.DATABASE_NAME])
     return client
+
+
+async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
+    """Create required MongoDB indexes for documents, extractions, and document_chunks."""
+    await db["documents"].create_index([("status", ASCENDING)])
+    await db["documents"].create_index([("file_type", ASCENDING)])
+    await db["documents"].create_index([("created_at", DESCENDING)])
+
+    await db["extractions"].create_index([("document_id", ASCENDING)])
+    await db["extractions"].create_index([("invoice_data.supplier_name", ASCENDING)])
+    await db["extractions"].create_index([("invoice_data.invoice_number", ASCENDING)])
+    await db["extractions"].create_index([("invoice_data.total", ASCENDING)])
+    await db["extractions"].create_index([("invoice_data.invoice_date", ASCENDING)])
+
+    await db["document_chunks"].create_index([("text", TEXT)])
+    await db["document_chunks"].create_index([("document_id", ASCENDING)])
+    logger.info("Ensured MongoDB indexes on documents, extractions, and document_chunks.")
 
 
 async def close_mongo_connection(app: Optional[FastAPI] = None) -> None:

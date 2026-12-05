@@ -448,6 +448,7 @@ async def retry_document_processing(id: str) -> Dict[str, Any]:
         )
 
     now = datetime.now(timezone.utc)
+    await db["document_chunks"].delete_many({"document_id": doc_oid})
     await db["documents"].update_one(
         {"_id": doc_oid},
         {
@@ -460,7 +461,10 @@ async def retry_document_processing(id: str) -> Dict[str, Any]:
     )
 
     process_document_task.delay(str(doc["_id"]), doc["file_path"], doc["file_type"])
-    logger.info("Reprocessing initiated for document '%s'.", str(doc["_id"]))
+    logger.info(
+        "Reprocessing initiated for document '%s' (chunks cleared for embedding regeneration).",
+        str(doc["_id"]),
+    )
 
     return {
         "message": "Reprocessing initiated",
