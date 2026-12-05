@@ -3,7 +3,10 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Dict, List
 
+from bson import ObjectId
+from bson.errors import InvalidId
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 
 from app.core.database import get_database
@@ -13,6 +16,7 @@ from app.models.document import (
     DocumentUploadResponse,
 )
 from app.services.file_router import CorruptFileException, detect_file_type
+from app.services.tasks import process_document_task
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +107,10 @@ async def upload_document(file: UploadFile = File(...)) -> DocumentUploadRespons
     result = await db["documents"].insert_one(doc_record)
     doc_id = str(result.inserted_id)
 
+    process_document_task.delay(doc_id)
+
     logger.info(
-        "Registered document '%s' (id=%s, type=%s, status=%s).",
+        "Registered document '%s' (id=%s, type=%s, status=%s) and dispatched task.",
         safe_filename,
         doc_id,
         file_type.value,
@@ -118,3 +124,72 @@ async def upload_document(file: UploadFile = File(...)) -> DocumentUploadRespons
         status=DocumentStatus.PENDING,
         created_at=created_at,
     )
+
+
+def _parse_object_id(document_id: str) -> ObjectId:
+    """Validate and convert a string ID into a BSON ObjectId."""
+    try:
+        return ObjectId(document_id)
+    except (InvalidId, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid document ID format: '{document_id}'.",
+        ) from exc
+
+
+@router.get("/{id}/status")
+async def get_document_status(id: str) -> Dict[str, Any]:
+    """Return current processing status, file type, and any error log for a document."""
+    doc_oid = _parse_object_id(id)
+    db = get_database()
+
+    document = await db["documents"].find_one({"_id": doc_oid})
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document '{id}' not found.",
+        )
+
+    return {
+        "id": str(document["_id"]),
+        "filename": document["filename"],
+        "file_type": document["file_type"],
+        "status": document["status"],
+        "error_message": document.get("error_message"),
+        "total_chunks": document.get("total_chunks"),
+        "created_at": document.get("created_at"),
+        "updated_at": document.get("updated_at"),
+    }
+
+
+@router.get("/{id}/chunks")
+async def get_document_chunks(id: str) -> Dict[str, Any]:
+    """Return extracted text chunks ordered by chunk_index for a document."""
+    doc_oid = _parse_object_id(id)
+    db = get_database()
+
+    document = await db["documents"].find_one({"_id": doc_oid}, {"_id": 1})
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document '{id}' not found.",
+        )
+
+    cursor = db["document_chunks"].find({"document_id": doc_oid}).sort("chunk_index", 1)
+    raw_chunks = await cursor.to_list(length=None)
+
+    chunks: List[Dict[str, Any]] = [
+        {
+            "id": str(chunk["_id"]),
+            "document_id": str(chunk["document_id"]),
+            "chunk_index": chunk["chunk_index"],
+            "text": chunk["text"],
+        }
+        for chunk in raw_chunks
+    ]
+
+    return {
+        "document_id": id,
+        "total_chunks": len(chunks),
+        "chunks": chunks,
+    }
