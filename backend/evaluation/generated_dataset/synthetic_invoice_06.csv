@@ -1,0 +1,2 @@
+supplier_name,invoice_number,invoice_date,description,quantity,unit_price,amount,subtotal,tax,total
+Horizon Analytics,INV-2026-006,2026-05-07,Enterprise Service Tier 6,1,625.0,625.0,625.0,62.5,687.5

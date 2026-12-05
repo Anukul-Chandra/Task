@@ -1,0 +1,2 @@
+supplier_name,invoice_number,invoice_date,description,quantity,unit_price,amount,subtotal,tax,total
+Pinnacle Consulting,INV-2026-008,2026-05-09,Enterprise Service Tier 8,1,825.0,825.0,825.0,82.5,907.5

@@ -1,26 +1,27 @@
 import logging
 import threading
-from typing import List, Optional
+from typing import Any, List
 
 import numpy as np
 from fastapi import HTTPException, status
-from sentence_transformers import SentenceTransformer
 
 logger = logging.getLogger(__name__)
 
 EMBEDDING_MODEL_NAME = "all-MiniLM-L6-v2"
 
 _model_lock = threading.Lock()
-_model: Optional[SentenceTransformer] = None
+_model: Any = None
 
 
-def _get_model() -> SentenceTransformer:
+def _get_model() -> Any:
     """Lazy-load and cache the SentenceTransformer embedding model."""
     global _model
     if _model is None:
         with _model_lock:
             if _model is None:
                 try:
+                    from sentence_transformers import SentenceTransformer
+
                     logger.info("Loading embedding model '%s'...", EMBEDDING_MODEL_NAME)
                     _model = SentenceTransformer(EMBEDDING_MODEL_NAME)
                     logger.info("Loaded embedding model '%s'.", EMBEDDING_MODEL_NAME)

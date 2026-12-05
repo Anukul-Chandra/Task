@@ -1,0 +1,2 @@
+supplier_name,invoice_number,invoice_date,description,quantity,unit_price,amount,subtotal,tax,total
+Atlas Freight LLC,INV-2026-007,2026-05-08,Enterprise Service Tier 7,1,725.0,725.0,725.0,72.5,797.5

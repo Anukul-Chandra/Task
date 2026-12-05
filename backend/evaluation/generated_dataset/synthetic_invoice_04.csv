@@ -1,0 +1,2 @@
+supplier_name,invoice_number,invoice_date,description,quantity,unit_price,amount,subtotal,tax,total
+Summit Office Supply,INV-2026-004,2026-05-05,Enterprise Service Tier 4,1,425.0,425.0,425.0,42.5,467.5

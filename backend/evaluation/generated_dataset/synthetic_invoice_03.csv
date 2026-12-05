@@ -1,0 +1,2 @@
+supplier_name,invoice_number,invoice_date,description,quantity,unit_price,amount,subtotal,tax,total
+Vertex Data Systems,INV-2026-003,2026-05-04,Enterprise Service Tier 3,1,325.0,325.0,325.0,32.5,357.5

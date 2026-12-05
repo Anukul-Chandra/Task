@@ -1,6 +1,8 @@
 import logging
+import os
+import re
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Dict
+from typing import Any, AsyncIterator, Dict, List, Optional
 
 from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -54,9 +56,24 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_default_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+_raw_cors = os.getenv("CORS_ORIGINS", "")
+_exact_origins: List[str] = list(_default_origins)
+_wildcard_patterns: List[str] = []
+
+for origin in (item.strip() for item in _raw_cors.split(",") if item.strip()):
+    if "*" in origin:
+        escaped = re.escape(origin).replace(r"\*", ".*")
+        _wildcard_patterns.append(f"^{escaped}$")
+    elif origin not in _exact_origins:
+        _exact_origins.append(origin)
+
+_origin_regex: Optional[str] = "|".join(_wildcard_patterns) if _wildcard_patterns else None
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=_exact_origins,
+    allow_origin_regex=_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
