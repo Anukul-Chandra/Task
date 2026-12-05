@@ -9,8 +9,11 @@ import cv2
 import numpy as np
 import pdfplumber
 import pytesseract
+from dotenv import load_dotenv
 
 from app.services.file_router import CorruptFileException
+
+load_dotenv()
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +50,11 @@ def get_tesseract_binary_path() -> Optional[str]:
                 Path.home()
                 / "AppData"
                 / "Local"
+                / "Tesseract-OCR"
+                / "tesseract.exe",
+                Path.home()
+                / "AppData"
+                / "Local"
                 / "Programs"
                 / "Tesseract-OCR"
                 / "tesseract.exe",
@@ -61,21 +69,24 @@ def get_tesseract_binary_path() -> Optional[str]:
 
         for candidate in candidates:
             if candidate.exists() and candidate.is_file():
-                return str(candidate)
+                matched_path = str(candidate)
+                pytesseract.pytesseract.tesseract_cmd = matched_path
+                logger.info(f"Tesseract OCR executable configured at: {matched_path}")
+                return matched_path
 
     return None
 
 
 def _ensure_tesseract_configured() -> str:
     """Resolve and configure pytesseract's tesseract_cmd, raising RuntimeError if absent."""
-    path = get_tesseract_binary_path()
-    if not path:
+    matched_path = get_tesseract_binary_path()
+    if not matched_path:
         logger.error(_TESSERACT_MISSING_MSG)
         raise RuntimeError(_TESSERACT_MISSING_MSG)
 
-    pytesseract.pytesseract.tesseract_cmd = path
-    logger.info(f"Tesseract OCR configured at: {path}")
-    return path
+    pytesseract.pytesseract.tesseract_cmd = str(matched_path)
+    logger.info(f"Tesseract OCR executable configured at: {matched_path}")
+    return matched_path
 
 
 def preprocess_image_for_ocr(image: np.ndarray) -> np.ndarray:

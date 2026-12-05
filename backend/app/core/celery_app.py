@@ -1,3 +1,7 @@
+from dotenv import load_dotenv
+
+load_dotenv()
+
 from celery import Celery
 
 from app.core.config import settings
