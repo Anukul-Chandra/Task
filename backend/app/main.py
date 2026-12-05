@@ -5,6 +5,7 @@ from typing import Any, AsyncIterator, Dict
 from fastapi import FastAPI, status
 from fastapi.responses import JSONResponse
 
+from app.api.documents import router as documents_router
 from app.core.config import settings
 from app.core.database import (
     close_mongo_connection,
@@ -50,6 +51,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+app.include_router(documents_router, prefix="/api/documents")
 
 
 @app.get("/health", tags=["Health"])
