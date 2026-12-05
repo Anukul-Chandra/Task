@@ -1,5 +1,6 @@
 import logging
 from typing import Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import FastAPI
 from redis.asyncio import ConnectionPool, Redis
@@ -11,12 +12,32 @@ logger = logging.getLogger(__name__)
 _redis_pool: Optional[ConnectionPool] = None
 _redis_client: Optional[Redis] = None
 
+_SSL_CERT_REQS_MAP = {
+    "CERT_NONE": "none",
+    "CERT_OPTIONAL": "optional",
+    "CERT_REQUIRED": "required",
+}
+
+
+def normalize_redis_url(url: str) -> str:
+    """Normalize Celery-style SSL query params (e.g. CERT_NONE -> none) for redis-py."""
+    parsed = urlsplit(url)
+    if parsed.scheme != "rediss" or not parsed.query:
+        return url
+
+    query_params = parse_qsl(parsed.query, keep_blank_values=True)
+    updated_params = [
+        (key, _SSL_CERT_REQS_MAP.get(value.upper(), value) if key == "ssl_cert_reqs" else value)
+        for key, value in query_params
+    ]
+    return urlunsplit(parsed._replace(query=urlencode(updated_params)))
+
 
 async def connect_to_redis(app: Optional[FastAPI] = None) -> Redis:
     """Create the async Redis connection pool, store client on app state, and ping."""
     global _redis_pool, _redis_client
     pool: ConnectionPool = ConnectionPool.from_url(
-        settings.REDIS_URL,
+        normalize_redis_url(settings.REDIS_URL),
         decode_responses=True,
         socket_connect_timeout=3,
         socket_timeout=3,
