@@ -1,9 +1,16 @@
+# Secrets & Environment
+.env
+*.env
+**/.env
+**/*.env
+.env.*
+!.env.example
+
 # Python
 __pycache__/
 *.pyc
 .venv/
 venv/
-.env
 
 # Storage
 storage/uploads/*

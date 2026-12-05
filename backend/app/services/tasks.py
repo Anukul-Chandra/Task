@@ -10,6 +10,7 @@ from pymongo import MongoClient
 from app.core.celery_app import celery_app
 from app.core.config import settings
 from app.models.document import DocumentStatus, DocumentType
+from app.services.ai_extractor import extract_invoice_data
 from app.services.parsers.ocr_parser import ocr_image, ocr_scanned_pdf
 from app.services.parsers.pdf_parser import parse_digital_pdf
 from app.services.parsers.spreadsheet_parser import parse_spreadsheet
@@ -128,7 +129,20 @@ def process_document_task(document_id: str) -> Dict[str, Any]:
             ]
             db["document_chunks"].insert_many(chunk_docs)
 
+        full_text = "\n\n".join(chunks_text)
+        extraction = extract_invoice_data(full_text)
+
         now = datetime.now(timezone.utc)
+        db["extractions"].delete_many({"document_id": doc_oid})
+        db["extractions"].insert_one(
+            {
+                "document_id": doc_oid,
+                "invoice_data": extraction.model_dump(),
+                "is_manually_corrected": False,
+                "extracted_at": now,
+            }
+        )
+
         db["documents"].update_one(
             {"_id": doc_oid},
             {

@@ -193,3 +193,32 @@ async def get_document_chunks(id: str) -> Dict[str, Any]:
         "total_chunks": len(chunks),
         "chunks": chunks,
     }
+
+
+@router.get("/{id}/extraction")
+async def get_document_extraction(id: str) -> Dict[str, Any]:
+    """Return the structured invoice extraction JSON for a document."""
+    doc_oid = _parse_object_id(id)
+    db = get_database()
+
+    document = await db["documents"].find_one({"_id": doc_oid}, {"_id": 1})
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document '{id}' not found.",
+        )
+
+    extraction = await db["extractions"].find_one({"document_id": doc_oid})
+    if extraction is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Extraction for document '{id}' not found.",
+        )
+
+    return {
+        "id": str(extraction["_id"]),
+        "document_id": str(extraction["document_id"]),
+        "invoice_data": extraction["invoice_data"],
+        "is_manually_corrected": extraction.get("is_manually_corrected", False),
+        "extracted_at": extraction.get("extracted_at"),
+    }
