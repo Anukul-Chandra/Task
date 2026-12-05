@@ -1,0 +1,93 @@
+import logging
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Dict
+
+from fastapi import FastAPI, status
+from fastapi.responses import JSONResponse
+
+from app.core.config import settings
+from app.core.database import (
+    close_mongo_connection,
+    connect_to_mongo,
+    get_database,
+)
+from app.core.redis import (
+    close_redis_connection,
+    connect_to_redis,
+    get_redis,
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Manage startup and shutdown hooks for MongoDB and Redis."""
+    logger.info("Starting application in '%s' environment.", settings.ENVIRONMENT)
+    try:
+        await connect_to_mongo(app)
+    except Exception as exc:
+        logger.error("Initial MongoDB connection failed: %s", exc)
+
+    try:
+        await connect_to_redis(app)
+    except Exception as exc:
+        logger.error("Initial Redis connection failed: %s", exc)
+
+    try:
+        yield
+    finally:
+        await close_mongo_connection(app)
+        await close_redis_connection(app)
+
+
+app = FastAPI(
+    title="Document Intelligence API",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+
+@app.get("/health", tags=["Health"])
+async def health_check() -> JSONResponse:
+    """Verify active connectivity to MongoDB and Redis."""
+    mongo_ok = False
+    redis_ok = False
+    errors: Dict[str, str] = {}
+
+    try:
+        db = get_database()
+        await db.command("ping")
+        mongo_ok = True
+    except Exception as exc:
+        logger.warning("MongoDB health check failed: %s", exc)
+        errors["mongodb"] = str(exc)
+
+    try:
+        redis_client = get_redis()
+        pong = await redis_client.ping()
+        redis_ok = bool(pong)
+        if not redis_ok:
+            errors["redis"] = "Redis ping returned falsy response."
+    except Exception as exc:
+        logger.warning("Redis health check failed: %s", exc)
+        errors["redis"] = str(exc)
+
+    payload: Dict[str, Any] = {
+        "status": "healthy" if (mongo_ok and redis_ok) else "unhealthy",
+        "mongodb": mongo_ok,
+        "redis": redis_ok,
+    }
+
+    if not (mongo_ok and redis_ok):
+        payload["details"] = errors
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=payload,
+        )
+
+    return JSONResponse(status_code=status.HTTP_200_OK, content=payload)
